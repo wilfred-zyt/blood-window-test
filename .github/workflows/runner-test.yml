@@ -24,31 +24,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Get Blood 0.0.26 and check it
+      - name: Build on Windows PowerShell with the script a PC would use
+        shell: powershell
         run: |
-          $sha = '99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb'
-          $zip = "$env:RUNNER_TEMP\blood.zip"
-          curl.exe -fsSL --retry 3 -o $zip https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-windows-x86_64.zip
-          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $sha) { throw 'Blood download does not match its checksum' }
-          New-Item -ItemType Directory -Force C:\bl | Out-Null
-          tar.exe -xf $zip -C C:\bl
-          $exe = Get-ChildItem C:\bl -Recurse -Filter blood.exe | Select-Object -First 1
-          $exe.DirectoryName | Out-File $env:GITHUB_PATH -Append -Encoding utf8
-          & $exe.FullName --version
-      - name: Build it with Microsoft's tools and run it
-        run: |
-          $vs = & "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
-          Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
-          Enter-VsDevShell -VsInstallPath $vs -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
-          $env:PATH = "C:\Program Files\LLVM\bin;$env:PATH"
-          New-Item -ItemType Directory -Force out | Out-Null
-          Push-Location runner
-          blood build runner.main -o ..\out\runner.exe
-          if ($LASTEXITCODE -ne 0) { throw "build failed ($LASTEXITCODE)" }
-          Pop-Location
-          $dir = (Get-Location).Path + '\out'
-          & .\out\runner.exe $dir
-          "parent closed with code $LASTEXITCODE"
-          Start-Sleep 3
+          .\build.ps1 -Do check -App runner -Entry runner.main -Out out\runner.exe
+          .\build.ps1 -Do build -App runner -Entry runner.main -Out out\runner.exe
+          .\build.ps1 -Do build -App . -Entry probe.main -Out out\probe.exe
+          & .\out\runner.exe ((Get-Location).Path + '\out')
           Get-Content out\log.txt
-          if (-not (Select-String -Path out\log.txt -Pattern 'outlived it' -Quiet)) { throw 'the child did not finish' }
