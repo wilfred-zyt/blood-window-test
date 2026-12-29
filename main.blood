@@ -1,0 +1,38 @@
+namespace probe
+
+@derive(Eq) pub enum Msg { Typed { text: str }, Add, Open }
+pub struct State { name: str = "", items: Vec<str> = [], note: str = "" }
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        v.label("Probe: typing, a list and a link")
+        v.row("add", ui.Box { gap: 8.0 }) { mut v =>
+            v.field("name", "Name", s.name, ui.FieldSpec {}, { move x => .Typed { text: move x } })
+            v.button("go", "Add", .Add)
+        }
+        v.scroll("list", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+            for i in 0..s.items.len() { v.label(s.items[i]) }
+        }
+        v.button("open", "Open blood on the web", .Open)
+        v.label(s.note)
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { ui.desktop.Host } {
+    match move msg {
+        .Typed { text } => s.name = move text
+        .Add => { s.items.push(s.name.clone()); s.name = "" }
+        .Open => {
+            let r = try ui.desktop.open_url("https://example.com/")
+            s.note = if r.is_ok() { "opened" } else { "could not open" }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, ui.desktop.Host.Live } {
+        ui.app.run("Probe", 520.0, 420.0, State {}, draw, { mut s, move m, mut c => on(mut s, move m, mut c) })
+    }
+}

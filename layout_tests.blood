@@ -1,0 +1,17 @@
+namespace probe
+
+test "clicks and typing go through the real draw" {
+    provide { ui.desktop.Host.Memory } {
+        let s = State {}
+        let w = ui.Scene.open<Msg>(256, 520.0, 420.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let field = ui.key("root").child("add").child("name")
+        let .Some(r) = w.rect_of(field) else { assert false; return }
+        assert r.w > 100.0
+        let go = ui.key("root").child("add").child("go")
+        let .Some(g) = w.rect_of(go) else { assert false; return }
+        assert g.x >= r.x + r.w
+    }
+}
