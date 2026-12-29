@@ -48,8 +48,9 @@ fn child(dir: str, parent: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clo
     note(dir, "SECRET ${if got.contains(secret) { "kept and read back" } else { "NOT kept: $put $got" }}, then $gone")
     let tree = std.sys.spawn_io(std.sys.argv_command([ps.clone(), "-NoProfile", "-Command", "Start-Process -NoNewWindow ping.exe '-n 77 127.0.0.1'; Start-Sleep 77"]), opts(false))?
     std.time.sleep(std.time.Duration { ns: 4_000_000_000 })
-    let before = watch([ps.clone(), "-NoProfile", "-Command", "@(Get-Process ping -ErrorAction SilentlyContinue).Count"], "")?
+    let seen: Option<str> = try watch([ps.clone(), "-NoProfile", "-Command", "@(Get-Process ping -ErrorAction SilentlyContinue).Count"], "")
     tree.abort()
+    let before = move seen ?? "?"
     std.time.sleep(std.time.Duration { ns: 1_000_000_000 })
     let after = watch([ps.clone(), "-NoProfile", "-Command", "@(Get-Process ping -ErrorAction SilentlyContinue).Count"], "")?
     note(dir, "STOP started: ${before.trim()} left: ${after.trim()}")
