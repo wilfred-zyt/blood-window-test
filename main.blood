@@ -20,19 +20,34 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { ui.desktop.Host } {
+/// Opens an https address in the person's own browser. Anything else is refused.
+pub fn open_link(url: str) -> bool needs { std.sys.Process } {
+    if !url.starts_with("https://") || url.len() > 2000 { return false }
+    for i in 0..url.len() {
+        let b = url.byte(i)
+        if b <= ' ' || b > 126 || b == '"' || b == '<' || b == '>' || b == '\\' || b == '^' || b == '`' || b == '|' { return false }
+    }
+    let cmd = if std.os.target() is .Windows {
+        std.sys.argv_command(["rundll32.exe", "url.dll,FileProtocolHandler", url.clone()])
+    } else {
+        std.sys.argv_command(["xdg-open", url.clone()])
+    }
+    let r: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    r is .Some(_)
+}
+
+pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { std.sys.Process } {
     match move msg {
         .Typed { text } => s.name = move text
         .Add => { s.items.push(s.name.clone()); s.name = "" }
         .Open => {
-            let r = try ui.desktop.open_url("https://example.com/")
-            s.note = if r.is_ok() { "opened" } else { "could not open" }
+            s.note = if open_link("https://example.com/") { "opened" } else { "could not open" }
         }
     }
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, ui.desktop.Host.Live } {
+    provide { ui.WindowHost, std.sys.Host } {
         ui.app.run("Probe", 520.0, 420.0, State {}, draw, { mut s, move m, mut c => on(mut s, move m, mut c) })
     }
 }

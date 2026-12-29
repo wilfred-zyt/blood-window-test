@@ -44,7 +44,11 @@ jobs:
           clang --version
           New-Item -ItemType Directory -Force out | Out-Null
           blood build probe.main -o out\probe.exe
-          if ($LASTEXITCODE -ne 0) { throw "build failed ($LASTEXITCODE)" }
+          if ($LASTEXITCODE -ne 0) {
+            '--- Blood refused its own ui package as a download. Building with the same source as a local folder.'
+            pwsh -NoProfile -File workspace.ps1
+            if ($LASTEXITCODE -ne 0) { throw "build failed ($LASTEXITCODE)" }
+          }
           Get-Item out\probe.exe | Format-List Name, Length
       - name: Use the window like a person
         run: pwsh -NoProfile -File drive.ps1
