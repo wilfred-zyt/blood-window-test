@@ -1,0 +1,93 @@
+/// Can a Blood program run other programs on Windows the way an app needs to?
+/// It starts itself again in the background, reads another program's output as it comes,
+/// makes one secure web request that is refused, stops a program with everything it started,
+/// and keeps a made-up secret in Credential Manager.
+namespace runner
+
+const VAULT: str = r"$ErrorActionPreference='Stop';[void][Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime];$v=New-Object Windows.Security.Credentials.PasswordVault;"
+
+fn opts(input: bool) -> std.sys.SpawnOptions {
+    std.sys.SpawnOptions { stdin: if input { .Pipe } else { .Null }, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true, detached: false }
+}
+
+fn seconds(from: i64) -> i64 needs { std.sys.Clock } { (std.time.wall_ns() - from) / 100_000_000 }
+
+/// Runs a program, giving back its output with the tenth of a second each piece came in.
+fn watch(argv: Vec<str>, input: str) -> str needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let from = std.time.wall_ns()
+    let c = std.sys.spawn_io(std.sys.argv_command(argv), opts(input.len() > 0))?
+    if input.len() > 0 { let _: Option<()> = try c.write_all(std.bytes.of_str(input)) }
+    c.close_stdin()
+    let out = ""
+    loop {
+        let b = std.bytes.Bytes.new()
+        let r = try c.read_stdout_within(mut b, 200_000_000)
+        match move r {
+            .Ok(n) => { if n == 0 { break }; out = "$out[${seconds(from)}] ${std.text.from_utf8_lossy(b.view_of()).trim()}\n" }
+            .Err(e) => if e.kind != .TimedOut { break }
+        }
+    }
+    let _ = c.close_exit()?
+    out
+}
+
+fn note(dir: str, line: str) needs { std.sys.Fs } {
+    let had: Option<str> = try std.sys.Fs.read_text("$dir/log.txt")
+    let _: Option<()> = try std.sys.Fs.write_atomic("$dir/log.txt", std.bytes.of_str("${move had ?? ""}$line\n"))
+}
+
+fn child(dir: str, parent: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let ps = "powershell.exe"
+    note(dir, "STREAM ${watch([ps.clone(), "-NoProfile", "-NonInteractive", "-Command", "1..3 | ForEach-Object { [Console]::Out.WriteLine($$_); Start-Sleep 1 }"], "")?}")
+    let conf = "url = \"https://api.anthropic.com/v1/models\"\nproto = \"=https\"\nsilent\nshow-error\nheader = \"x-api-key: not-a-key\"\nheader = \"anthropic-version: 2023-06-01\"\nwrite-out = \"STATUS %{http_code}\"\n"
+    note(dir, "WEB ${watch(["curl.exe", "-q", "-K", "-"], conf)?}")
+    let secret = "made-up-secret-42"
+    let put = watch([ps.clone(), "-NoProfile", "-NonInteractive", "-Command", "$VAULT${r"$k=[Console]::In.ReadToEnd().Trim();$v.Add((New-Object Windows.Security.Credentials.PasswordCredential('Blood test','secret',$k)))"}"], secret)?
+    let got = watch([ps.clone(), "-NoProfile", "-NonInteractive", "-Command", "$VAULT${r"$c=$v.Retrieve('Blood test','secret');$c.RetrievePassword();[Console]::Out.Write($c.Password)"}"], "")?
+    let gone = watch([ps.clone(), "-NoProfile", "-NonInteractive", "-Command", "$VAULT${r"$v.Remove($v.Retrieve('Blood test','secret'));try{$null=$v.Retrieve('Blood test','secret');[Console]::Out.Write('still there')}catch{[Console]::Out.Write('gone')}"}"], "")?
+    note(dir, "SECRET ${if got.contains(secret) { "kept and read back" } else { "NOT kept: $put $got" }}, then $gone")
+    let tree = std.sys.spawn_io(std.sys.argv_command([ps.clone(), "-NoProfile", "-Command", "Start-Process -NoNewWindow ping.exe '-n 77 127.0.0.1'; Start-Sleep 77"]), opts(false))?
+    std.time.sleep(std.time.Duration { ns: 4_000_000_000 })
+    let before = watch([ps.clone(), "-NoProfile", "-Command", "@(Get-Process ping -ErrorAction SilentlyContinue).Count"], "")?
+    tree.abort()
+    std.time.sleep(std.time.Duration { ns: 1_000_000_000 })
+    let after = watch([ps.clone(), "-NoProfile", "-Command", "@(Get-Process ping -ErrorAction SilentlyContinue).Count"], "")?
+    note(dir, "STOP started: ${before.trim()} left: ${after.trim()}")
+    note(dir, "WAITING for the parent to go")
+    loop {
+        let alive: Option<()> = try std.sys.Process.kill(parent, 0)
+        if alive is .None { break }
+        std.time.sleep(std.time.Duration { ns: 250_000_000 })
+    }
+    note(dir, "PARENT gone, and the child outlived it")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let a = std.os.args()
+        if a.len() == 3 {
+            let ok: Option<()> = try child(a[1], std.num.parse_u64(a[2]) ?? 0)
+            if ok is .None { note(a[1], "FAILED part way") }
+            return 0
+        }
+        let dir = a[0].clone()
+        let r: Option<u32> = try {
+            let cmd = std.sys.argv_command([std.sys.Process.self_path()?, "--run", dir.clone(), "${std.sys.Process.pid()}"])
+            let o = opts(false)
+            o.stdout = .Null
+            let c = std.sys.spawn_io(cmd, o)?
+            match c.detach() {
+                .Ok(pid) => pid
+                .Err(e) => { let std.sys.IoDetachError { child, error } = move e; child.abort(); fail move error }
+            }
+        }
+        if r is .None { note(dir, "FAILED to start itself"); return 1 }
+        // Stays until the child has done its part, then goes first.
+        for _i in 0..240u64 {
+            let t: Option<str> = try std.sys.Fs.read_text("$dir/log.txt")
+            if move t is .Some(x) && (x.contains("WAITING") || x.contains("FAILED")) { return 0 }
+            std.time.sleep(std.time.Duration { ns: 250_000_000 })
+        }
+        2
+    }
+}
