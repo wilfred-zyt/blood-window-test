@@ -49,3 +49,17 @@ $after = @(Get-Process msedge, chrome, firefox -ErrorAction SilentlyContinue)
 $p.Refresh(); "still running: $(-not $p.HasExited)"
 if (-not $p.HasExited) { [void]$p.CloseMainWindow(); [void]$p.WaitForExit(5000); "closed: $($p.HasExited) code $($p.ExitCode)" }
 '--- stderr'; Get-Content out\stderr.txt
+
+# The same pictures as text in the log, for a reader that can't download the artifact.
+$enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
+$q = New-Object System.Drawing.Imaging.EncoderParameters 1
+$q.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 80L
+foreach ($f in Get-ChildItem out\*.png | Sort-Object Name) {
+  $m = [System.Drawing.Bitmap]::FromFile($f.FullName)
+  $w = [Math]::Min($m.Width, 1024); $hgt = [int]($m.Height * $w / $m.Width)
+  $small = New-Object System.Drawing.Bitmap $m, $w, $hgt
+  $ms = New-Object System.IO.MemoryStream; $small.Save($ms, $enc, $q)
+  $b = [Convert]::ToBase64String($ms.ToArray())
+  for ($i = 0; $i -lt $b.Length; $i += 4000) { "IMG $($f.BaseName) " + $b.Substring($i, [Math]::Min(4000, $b.Length - $i)) }
+  $m.Dispose(); $small.Dispose()
+}
